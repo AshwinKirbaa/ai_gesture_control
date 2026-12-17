@@ -1,7 +1,7 @@
 # Install with: pip install -r requirements.txt -r requirements-gesture.txt
 # (requirements.txt still gives you opencv, numpy, insightface, onnxruntime, requests)
 
-mediapipe==0.10.14
+mediapipe==0.10.21
 pyautogui==0.9.54
 pynput==1.7.7
 
