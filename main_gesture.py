@@ -80,6 +80,16 @@ def _downscale_for_tracking(frame, target_width: int):
     return cv2.resize(frame, (target_width, int(h * scale)), interpolation=cv2.INTER_LINEAR)
 
 
+def _resize_for_preview(frame, target_width: int):
+    """Return a smaller UI frame without changing the processing frame."""
+    h, w = frame.shape[:2]
+    if w <= target_width:
+        return frame
+    scale = target_width / w
+    return cv2.resize(frame, (target_width, max(1, int(h * scale))),
+                      interpolation=cv2.INTER_AREA)
+
+
 def resolve_camera_settings(gcfg: dict):
     cam_cfg = gcfg["camera"]
     if cam_cfg.get("use_existing_project_camera_settings", True):
@@ -207,6 +217,11 @@ def main():
                          help="Measure cursor jitter for 3 seconds and save a tuned dead zone.")
     parser.add_argument("--no-auth", action="store_true",
                          help="Bypass owner face authentication (runs gestures without face check).")
+    ui_group = parser.add_mutually_exclusive_group()
+    ui_group.add_argument("--lite-window", action="store_true",
+                          help="Use a 640px preview, lower camera resolution, and no hand skeleton.")
+    ui_group.add_argument("--headless", action="store_true",
+                          help="Run without a preview window (lowest UI memory; stop with ESC or Ctrl+C).")
     parser.add_argument("--config", default=config_loader.DEFAULT_CONFIG_PATH,
                          help="Path to gesture_settings.json")
     args = parser.parse_args()
@@ -236,6 +251,12 @@ def main():
     hand_tracker = HandTracker(gcfg["hands"])
 
     cam_settings = resolve_camera_settings(gcfg)
+    if args.lite_window or args.headless:
+        # Avoid allocating and processing a 1080p camera frame when a compact
+        # status window is all that is needed. Never increase a lower setting.
+        scale = min(1.0, 960 / max(1, cam_settings["width"]))
+        cam_settings["width"] = max(1, int(cam_settings["width"] * scale))
+        cam_settings["height"] = max(1, int(cam_settings["height"] * scale))
     # Reuse the exact camera-open/retry/warm-up routine from the existing project.
     base_config.CAMERA_INDEX = cam_settings["index"]
     base_config.CAMERA_WIDTH = cam_settings["width"]
@@ -251,12 +272,15 @@ def main():
 
     dry_run_mode = args.calibrate or args.auto_calibrate
     print("[INFO] Gesture control running."
-          + (" (CALIBRATION MODE - no actions will fire)" if dry_run_mode else ""))
+          + (" (CALIBRATION MODE - no actions will fire)" if dry_run_mode else "")
+          + (" (HEADLESS - use global ESC or Ctrl+C to stop)" if args.headless else "")
+          + (" (LITE WINDOW)" if args.lite_window else ""))
 
     fps_count, fps_t0, fps = 0, time.time(), 0.0
     perf = PerformanceMonitor()
     calibrator = CursorCalibrator() if args.auto_calibrate else None
     calibration_message = ""
+    last_headless_status = 0.0
 
     try:
         while True:
@@ -343,24 +367,31 @@ def main():
                 fps = fps_count / elapsed if elapsed > 0 else 0.0
                 fps_count, fps_t0 = 0, time.time()
 
-            if hands:
-                draw_hand_skeleton(frame, gesture_engine.last_hand_data, per_hand_active)
+            key = 0xFF
+            if args.headless:
+                if now - last_headless_status >= 5.0:
+                    state = "LOCKED" if auth_status.locked else "UNLOCKED"
+                    print(f"[STATUS] {state} | FPS {fps:.1f} | {auth_status.reason}")
+                    last_headless_status = now
+            else:
+                display_frame = _resize_for_preview(frame, 640) if args.lite_window else frame
+                if hands and not args.lite_window:
+                    draw_hand_skeleton(display_frame, gesture_engine.last_hand_data, per_hand_active)
 
-            draw_overlay(
-                frame,
-                auth_status=auth_status,
-                fps=fps,
-                active_gestures=active_gesture_labels,
-                last_action=controller.last_action_label,
-                paused=controller.paused,
-                calibrate_mode=dry_run_mode,
-                owner_name=base_config.OWNER_NAME,
-                timings=perf.averages(),
-                calibration_message=calibration_message,
-            )
-            cv2.imshow("Gesture Control - press q to quit, ESC for emergency stop", frame)
-
-            key = cv2.waitKey(1) & 0xFF
+                draw_overlay(
+                    display_frame,
+                    auth_status=auth_status,
+                    fps=fps,
+                    active_gestures=active_gesture_labels,
+                    last_action=controller.last_action_label,
+                    paused=controller.paused,
+                    calibrate_mode=dry_run_mode,
+                    owner_name=base_config.OWNER_NAME,
+                    timings=perf.averages(),
+                    calibration_message=calibration_message,
+                )
+                cv2.imshow("Gesture Control - press q to quit, ESC for emergency stop", display_frame)
+                key = cv2.waitKey(1) & 0xFF
             if key == 27:  # ESC, in-window fallback
                 _emergency_stop.set()
                 continue

@@ -133,6 +133,24 @@ Start normal gesture control:
 python main_gesture.py
 ```
 
+Use the lightweight native window (recommended for lower RAM/CPU use):
+
+```powershell
+python main_gesture.py --lite-window
+```
+
+For the lowest UI overhead, run without any preview. Global `Esc` or
+`Ctrl+C` stops it; window-only shortcuts such as `q`, `r`, `p`, and `e` are
+not available, so enroll the owner first:
+
+```powershell
+python main_gesture.py --headless
+```
+
+A browser UI is intentionally not used: it would require both a local web
+server and a browser process and normally consume more memory than the compact
+OpenCV window.
+
 Start in calibration mode to inspect tracking and authentication without triggering mouse or keyboard actions:
 
 ```powershell
